@@ -477,7 +477,7 @@ body.dbfs{overflow:hidden}body.dbfs #tabLive .cluster{position:fixed;left:0;top:
 <body>
 <main>
 <h1>Truck dashboard</h1>
-<div id="appVer" style="font:700 12px system-ui;color:#9fb0bc;margin:-4px 0 8px">Version 254</div>
+<div id="appVer" style="font:700 12px system-ui;color:#9fb0bc;margin:-4px 0 8px">Version 255</div>
 <p class="sub">Live data and trouble codes over Bluetooth LE. Open this page in the Bluefy browser.</p>
 
 <div class="bar">
@@ -924,12 +924,19 @@ function show(id,val,dp,bar,max){
   el.innerHTML=(val==null?"—":val.toFixed(dp))+u;
   if(bar)$(bar).style.width=val==null?"0":Math.min(100,val/max*100)+"%";
 }
-let fk=0,noRV=0;
+let fk=0,noRV=0,oneOK=true,oxN=0;
+const ONE=new Set(["04","06","07","08","09","0C","0D","10","11","14","15","18","19"]);
+async function ask1(pid,ms){
+  if(oneOK&&ONE.has(pid)){const r=await send("01"+pid+"1",ms);if(parse(r,pid))return r;const r2=await send("01"+pid,ms);if(parse(r2,pid))oneOK=false;return r2}
+  return send("01"+pid,ms);
+}
 /* Fast lane: engine speed and the adapter's own battery-voltage reading are asked for every few requests,
    so cranking and starting show up within a fraction of a second instead of waiting for the whole list. */
 async function fastLane(){
   if(!running)return;
-  try{if(!unsupported.has("0C")){const r=await send("010C",1500),d=parse(r,"0C");if(d)show("rpm",(d[0]*256+d[1])/4,0,"rpmBar",7000);else if(got.rpm)show("rpm",null,0,"rpmBar",7000)}}catch(e){if(!running)return}
+  try{if(!unsupported.has("0C")){const r=await ask1("0C",1500),d=parse(r,"0C");if(d)show("rpm",(d[0]*256+d[1])/4,0,"rpmBar",7000);else if(got.rpm)show("rpm",null,0,"rpmBar",7000)}}catch(e){if(!running)return}
+  // While the dash is open, fit in one extra oxygen sensor reading each time so their swings are not missed.
+  try{if(xgLive()&&!paused){const S=PIDS.filter(p=>/^(14|15|18|19)$/.test(p[0])&&got[p[1]]);if(S.length){const p=S[oxN++%S.length],d=parse(await ask1(p[0],1500),p[0]);if(d)show(p[1],p[2](d),p[3])}}}catch(e){if(!running)return}
   try{if(noRV<3){const r=await send("ATRV",900),m=r.match(/(\d{1,2}(?:\.\d)?)\s*V/i);if(m){LIVE.pv=parseFloat(m[1]);noRV=0}else{LIVE.pv=null;noRV++}}}catch(e){if(!running)return}
 }
 async function loop(){
@@ -941,7 +948,7 @@ async function loop(){
       while(paused&&running)await new Promise(r=>setTimeout(r,150));
       if(unsupported.has(pid)||(SLOW.has(pid)&&cyc%4!==1&&!((fgOn||recOn||(xtS&&xtS.run&&xtS.id==="fuel"))&&/^(06|07|14|15|18|19|2F)$/.test(pid))&&!(xgLive()&&/^(06|07|08|09|14|15|18|19)$/.test(pid)))){continue}
       sentN++;try{
-        const r=await send("01"+pid,2500),d=parse(r,pid);
+        const r=await ask1(pid,2500),d=parse(r,pid);
         if(!d){if(/NO DATA|UNABLE|ERROR|\?/.test(r)&&!got[id]){unsupported.add(pid);naFor(pid)}show(id,null,dp,bar,max)}
         else show(id,fn(d),dp,bar,max);
       }catch(e){if(!running)return}
@@ -952,7 +959,7 @@ async function loop(){
   }
 }
 async function connect(ev,wide){
-  const WIDE=wide===true||wide==="j";blog("Connect tapped. Version 254. bluetooth API: "+(navigator.bluetooth?"yes":"NO")+". Browser: "+(navigator.userAgent||"").slice(0,90));
+  const WIDE=wide===true||wide==="j";blog("Connect tapped. Version 255. bluetooth API: "+(navigator.bluetooth?"yes":"NO")+". Browser: "+(navigator.userAgent||"").slice(0,90));
   if(!navigator.bluetooth){let fr=false;try{fr=window.self!==window.top}catch(e){fr=true}const ua=navigator.userAgent||"";
     setStatus(fr?"Bluetooth is blocked here because this page is shown inside another page (for example the Claude app or a preview). Open the page's own link in the Bluefy browser, not inside Claude. If Bluefy shows this same message, tell me and I'll send the file to open directly.":/Bluefy/i.test(ua)?"Bluefy reports no Bluetooth. Turn Bluetooth on in the iPad's Settings, allow Bluefy to use it, then reload.":"This browser can't use Bluetooth (Safari and Chrome can't on iPad). Open this page in the Bluefy browser.","err");return}
   try{
@@ -997,13 +1004,13 @@ async function connect(ev,wide){
     if(/UNABLE|ERROR/.test(t))throw new Error("Adapter connected, but the truck didn't answer. Turn the key to ON and try again.");
     setStatus("Connected to "+(dev.name||"adapter")+". Reading live data.","ok");
     try{await readVehicle()}catch(e){}
-    ui(true);running=true;unsupported.clear();resetNA();loop();
+    ui(true);running=true;oneOK=true;unsupported.clear();resetNA();loop();
   }catch(e){
     running=false;const m=String(e&&e.message||e);blog("ERROR name="+(e&&e.name)+" text="+m+" raw="+(typeof e)+":"+String(e));setStatus(/permissions policy|not allowed|SecurityError|disallowed/i.test(m+" "+(e&&e.name))?"Bluetooth is blocked on this page (it is inside another page that does not allow it). Open the page's own link directly in Bluefy.":m,"err");ui(false);
   }
 }
 function ui(on){$("connect").disabled=on;$("connect2").disabled=on;$("disconnect").disabled=!on;$("readDtc").disabled=!on;$("clearDtc").disabled=!on;document.querySelectorAll(".needs").forEach(b=>b.disabled=!on)}
-$("connect").onclick=ev=>connect(ev,false);$("connect2").onclick=ev=>connect(ev,true);$("blogBtn").onclick=()=>{const e=$("blog");const sh=e.style.display==="none";e.style.display=sh?"block":"none";$("blogBtn").textContent=sh?"Hide connection log":"Show connection log";e.textContent=BL.join("\n")||"(nothing yet)"};blog("Page loaded. Version 254.");
+$("connect").onclick=ev=>connect(ev,false);$("connect2").onclick=ev=>connect(ev,true);$("blogBtn").onclick=()=>{const e=$("blog");const sh=e.style.display==="none";e.style.display=sh?"block":"none";$("blogBtn").textContent=sh?"Hide connection log":"Show connection log";e.textContent=BL.join("\n")||"(nothing yet)"};blog("Page loaded. Version 255.");
 $("disconnect").onclick=()=>{if(jMode){try{wrRaw("\r")}catch(e){}jMode=false;jDone()}running=false;try{dev&&dev.gatt.disconnect()}catch(e){}ui(false)};
 
 function decodeDtc(hex){
@@ -8879,7 +8886,7 @@ function xgBar(p,colAt,l,r,dot){
 }
 function xgWord(id,front,wide){
   if(!(LIVE.rpm>=400))return["ENGINE OFF","#8fb0c4"];
-  const t=Date.now()-12000,v=(xgB[id]||[]).filter(p=>p[0]>t&&p[1]!=null).map(p=>p[1]);if(v.length<5)return["READING","#8fb0c4"];
+  const t=Date.now()-30000,v=(xgB[id]||[]).filter(p=>p[0]>t&&p[1]!=null).map(p=>p[1]);if(!front&&!wide&&!(LIVE.ect>=160))return["COLD","#9fd4ff"];if(v.length<6)return["READING","#8fb0c4"];
   const mn=Math.min(...v),mx=Math.max(...v),av=v.reduce((a,b)=>a+b,0)/v.length,G="#3ddc84",A="#ffc247";
   if(wide)return av<.95?["RICH",A]:av>1.05?["LEAN",A]:["ON TARGET",G];
   if(front)return mn<.3&&mx>.6?["SWITCHING",G]:mn>.6?["STAYING RICH",A]:mx<.4?["STAYING LEAN",A]:["SMALL SWINGS",A];
@@ -9050,11 +9057,13 @@ function dbDraw(){for(const f of [()=>dbDial("rpm"),()=>dbDial("spd"),dbExh,dbAu
   // Full screen: the dash alone, scaled so all of it fits whatever screen it is on.
   const fit=()=>{const on=document.body.classList.contains("dbfs");c.style.width="";c.style.transform="";c.style.height="";c.style.overflowY="";if(!on)return;
     if(window.innerWidth<600){c.style.width="100%";c.style.height="100%";c.style.overflowY="auto";return}
-    const vw=window.innerWidth,vh=window.innerHeight;let k=1;for(let i=0;i<14;i++){c.style.width=vw/k+"px";const h=c.offsetHeight;if(h*k<=vh+1)break;k*=Math.max(.9,Math.min(.985,vh/(h*k)))}
-    c.style.transform="translate("+Math.max(0,(vw-c.offsetWidth*k)/2)+"px,"+Math.max(0,(vh-c.offsetHeight*k)/2)+"px) scale("+k+")"};
+    const V=window.visualViewport,vw=Math.min(window.innerWidth,document.documentElement.clientWidth||1e9,V?Math.round(V.width*V.scale):1e9),vh=window.innerHeight;let k=1;for(let i=0;i<14;i++){c.style.width=vw/k+"px";const h=c.offsetHeight;if(h*k<=vh+1)break;k*=Math.max(.9,Math.min(.985,vh/(h*k)))}
+    c.style.transform="translate("+Math.max(0,(vw-c.offsetWidth*k)/2)+"px,"+Math.max(0,(vh-c.offsetHeight*k)/2)+"px) scale("+k+")";
+    // Measure what really landed on the screen and pull it in if any edge hangs over.
+    const R=c.getBoundingClientRect();if(R.width>vw+.5||R.height>vh+.5){const q=Math.min(vw/R.width,vh/R.height);k*=q;c.style.transform="translate("+Math.max(0,(vw-R.width*q)/2)+"px,"+Math.max(0,(vh-R.height*q)/2)+"px) scale("+k+")"}};
   let lastH=0;fb.onclick=()=>{const on=document.body.classList.toggle("dbfs");fb.textContent=on?"Exit":"Full screen";fit();dbDraw();fit();lastH=c.offsetHeight};
   window.addEventListener("resize",()=>{dbDraw();fit()});
-  setInterval(()=>{if(document.body.classList.contains("dbfs")&&Math.abs(c.offsetHeight-lastH)>3){fit();lastH=c.offsetHeight}},1000);
+  setInterval(()=>{if(!document.body.classList.contains("dbfs")||window.innerWidth<600)return;const R=c.getBoundingClientRect();if(R.bottom>window.innerHeight+1||Math.abs(c.offsetHeight-lastH)>3){fit();lastH=c.offsetHeight}},400);
   dbDraw();setInterval(()=>{if(xgLive())dbDraw()},250);
   profile.addEventListener("change",()=>{dbB={};dbKeys={};dbDraw()});
 })();
